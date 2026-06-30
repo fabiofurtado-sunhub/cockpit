@@ -59,10 +59,21 @@ Modelo (ver `lib/db/schema.ts`):
 | `financial_entries` | Recebido / MRR do controle financeiro |
 | `raw_uploads` | Linhas brutas de cada arquivo (rede de segurança em JSONB) |
 
-### Configurar (local)
+> Driver: `postgres.js` + Drizzle. Funciona com **Vercel Postgres, Neon ou
+> Supabase**. O app procura a conexão nesta ordem: `DATABASE_URL` →
+> `POSTGRES_URL` → `POSTGRES_PRISMA_URL` (os dois últimos são injetados
+> automaticamente pela integração Supabase/Postgres no Vercel).
+
+### Criar as tabelas
+
+**Opção A — Supabase (sem terminal):** abra o projeto no Supabase →
+*SQL Editor* → *New query* → cole o conteúdo de [`supabase/setup.sql`](supabase/setup.sql)
+→ *Run*.
+
+**Opção B — via CLI (Vercel Postgres/Neon/Supabase):**
 
 ```bash
-cp .env.example .env.local      # cole a DATABASE_URL do Neon/Vercel
+cp .env.example .env.local      # cole a string de conexão
 npm install
 npm run db:push                 # cria as tabelas no banco
 npm run db:seed                 # (opcional) popula um mês de exemplo
@@ -85,13 +96,12 @@ Veja `data/README.md` para a lista de relatórios reconhecidos.
 ## Deploy no Vercel
 
 1. **Banco**: no painel do Vercel → *Storage* → *Create Database* → **Postgres**
-   (Neon). A variável `DATABASE_URL` é injetada automaticamente no projeto.
+   ou **Supabase**. As variáveis (`POSTGRES_URL`, etc.) são injetadas
+   automaticamente no projeto — não precisa configurar nada à mão.
 2. **Importe o projeto** do GitHub no Vercel (framework detectado: Next.js).
-3. Após o primeiro deploy, crie as tabelas uma única vez:
-   ```bash
-   # localmente, com a DATABASE_URL de produção em .env.local
-   npm run db:push
-   ```
+3. **Crie as tabelas** uma única vez: no Supabase, *SQL Editor* → cole
+   [`supabase/setup.sql`](supabase/setup.sql) → *Run*. (Ou `npm run db:push`
+   localmente com a string de conexão em `.env.local`.)
 4. Acesse a URL → **Importar Dados** e suba as planilhas do mês.
 
 > A região de deploy está fixada em `gru1` (São Paulo) no `vercel.json`.
