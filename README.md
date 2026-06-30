@@ -1,14 +1,35 @@
 # BI Sales Dashboard
 
-Dashboard de Business Intelligence para análise de vendas, pipeline, leads e MRR. Desenvolvido com Next.js 14 (App Router), Tailwind CSS e Recharts.
+Dashboard de Business Intelligence para análise de resultados de vendas:
+receita, pipeline, leads, perdas, atividades dos closers, MRR e ranking.
+
+Agora com **banco de dados Postgres**, **importação de planilhas** (xlsx/csv) e
+**deploy no Vercel**. Os relatórios mensais são processados e salvos no banco —
+cada mês vira um período, permitindo comparar a evolução ao longo do tempo.
 
 ## Stack
 
-- **Next.js 14** — App Router
+- **Next.js 14** — App Router (Server Components)
 - **TypeScript** — Tipagem estática
-- **Tailwind CSS** — Estilização
-- **Recharts** — Gráficos interativos
-- **Lucide React** — Ícones
+- **Postgres** (Vercel Postgres / Neon) + **Drizzle ORM**
+- **SheetJS (xlsx)** — leitura de planilhas e CSV
+- **Tailwind CSS** + **Recharts** + **Lucide React**
+
+## Como funciona
+
+```
+ Planilhas do mês (.xlsx/.csv)
+        │
+        ├─ Página /upload  (interface)  ─┐
+        └─ npm run db:ingest (/data)     ├─► parsers ─► Postgres ─► Dashboard
+                                          ┘
+```
+
+1. Você sobe os relatórios do mês (pela página **Importar Dados** ou colocando
+   os arquivos em `/data` e rodando `npm run db:ingest`).
+2. Os arquivos são classificados pelo nome, parseados e **salvos no banco**.
+3. O dashboard lê do banco e calcula todos os indicadores. Sem banco
+   configurado, ele mostra **dados de exemplo** automaticamente.
 
 ## Páginas
 
@@ -19,41 +40,81 @@ Dashboard de Business Intelligence para análise de vendas, pipeline, leads e MR
 | `/leads` | Funil de vendas e análise de leads |
 | `/leads-perdidos` | Análise de perdas e motivos |
 | `/atividades` | Atividades dos closers por tipo e período |
-| `/mrr` | Receita recorrente mensal |
+| `/mrr` | Receita recorrente mensal (série histórica) |
 | `/ranking` | Ranking de performance dos vendedores |
+| `/upload` | **Importar dados** — sobe as planilhas do mês |
 | `/configuracoes` | Configurações do sistema |
 
-## Instalação
+Use o seletor de **período** no topo para alternar entre os meses importados.
+
+## Banco de dados
+
+Modelo (ver `lib/db/schema.ts`):
+
+| Tabela | Conteúdo |
+|--------|----------|
+| `periods` | Um registro por mês (`2026-05`, meta, etc.) |
+| `deals` | Negócios — criados, em aberto, propostas, perdidos |
+| `activities` | Atividades dos closers (ligações, interações) |
+| `financial_entries` | Recebido / MRR do controle financeiro |
+| `raw_uploads` | Linhas brutas de cada arquivo (rede de segurança em JSONB) |
+
+### Configurar (local)
 
 ```bash
+cp .env.example .env.local      # cole a DATABASE_URL do Neon/Vercel
 npm install
+npm run db:push                 # cria as tabelas no banco
+npm run db:seed                 # (opcional) popula um mês de exemplo
 npm run dev
 ```
 
-Acesse [http://localhost:3000](http://localhost:3000).
-
-## Build de produção
+### Importar dados
 
 ```bash
-npm run build
-npm start
+# coloque os arquivos do mês em /data e rode:
+npm run db:ingest               # período inferido pelo nome do arquivo
+npm run db:ingest 5 2026        # ou force o mês/ano
 ```
+
+Ou use a página **/upload** no app (mesmo processamento, pela interface).
+Reimportar o mesmo tipo de arquivo **substitui** os dados daquele mês.
+
+Veja `data/README.md` para a lista de relatórios reconhecidos.
 
 ## Deploy no Vercel
 
-```bash
-# Instalar Vercel CLI
-npm i -g vercel
+1. **Banco**: no painel do Vercel → *Storage* → *Create Database* → **Postgres**
+   (Neon). A variável `DATABASE_URL` é injetada automaticamente no projeto.
+2. **Importe o projeto** do GitHub no Vercel (framework detectado: Next.js).
+3. Após o primeiro deploy, crie as tabelas uma única vez:
+   ```bash
+   # localmente, com a DATABASE_URL de produção em .env.local
+   npm run db:push
+   ```
+4. Acesse a URL → **Importar Dados** e suba as planilhas do mês.
 
-# Deploy
-vercel --prod
-```
+> A região de deploy está fixada em `gru1` (São Paulo) no `vercel.json`.
 
-Ou conecte o repositório diretamente no [vercel.com](https://vercel.com) para CI/CD automático.
+## Variáveis de ambiente
 
-## Variáveis de Ambiente
+| Variável | Obrigatória | Descrição |
+|----------|-------------|-----------|
+| `DATABASE_URL` | Para usar o banco | String de conexão Postgres (Neon/Vercel) |
 
-Nenhuma variável de ambiente é necessária para rodar com dados mock.
+Sem `DATABASE_URL` o app roda normalmente com os dados de exemplo embutidos.
+
+## Scripts
+
+| Script | Ação |
+|--------|------|
+| `npm run dev` | Servidor de desenvolvimento |
+| `npm run build` / `npm start` | Build e produção |
+| `npm run db:push` | Cria/atualiza as tabelas no banco |
+| `npm run db:generate` | Gera o SQL de migração em `/drizzle` |
+| `npm run db:studio` | Abre o Drizzle Studio |
+| `npm run db:seed` | Popula um mês de exemplo |
+| `npm run db:ingest` | Importa os arquivos de `/data` |
 
 ## Design System
 

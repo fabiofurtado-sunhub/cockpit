@@ -12,6 +12,7 @@ import {
   Trophy,
   Settings,
   BarChart3,
+  Upload,
   Menu,
   X,
 } from "lucide-react";
@@ -53,6 +54,11 @@ const navItems = [
     href: "/ranking",
     label: "Ranking de Vendedores",
     icon: Trophy,
+  },
+  {
+    href: "/upload",
+    label: "Importar Dados",
+    icon: Upload,
   },
   {
     href: "/configuracoes",
