@@ -39,6 +39,15 @@ interface UploadResponse {
   };
 }
 
+// Gzip a file in the browser. Falls back to the raw file when the
+// CompressionStream API isn't available.
+async function gzipFile(file: File): Promise<Blob> {
+  const CS = (globalThis as unknown as { CompressionStream?: typeof CompressionStream }).CompressionStream;
+  if (!CS) return file;
+  const stream = file.stream().pipeThrough(new CS("gzip"));
+  return await new Response(stream).blob();
+}
+
 const TYPE_LABELS: Record<string, string> = {
   criados: "Criados no mês",
   aberto: "Em aberto (pipeline)",
@@ -117,16 +126,28 @@ export default function UploadPage() {
       const f = files[i];
       setProgress(`Enviando ${i + 1} de ${files.length}: ${f.name}`);
 
-      if (f.size > MAX_BYTES) {
+      // Compress in the browser (CSV shrinks ~10x) so large files fit under
+      // Vercel's request limit. Server auto-detects gzip and decompresses.
+      let payload: Blob = f;
+      try {
+        payload = await gzipFile(f);
+      } catch {
+        payload = f;
+      }
+
+      if (payload.size > MAX_BYTES) {
         aggFiles.push(
-          errRow(f.name, `Arquivo muito grande (${(f.size / 1024 / 1024).toFixed(1)} MB). Limite ~4 MB por arquivo no upload direto.`),
+          errRow(
+            f.name,
+            `Arquivo muito grande mesmo compactado (${(payload.size / 1024 / 1024).toFixed(1)} MB). Me avise para habilitar o envio via Supabase Storage.`,
+          ),
         );
         continue;
       }
 
       try {
         const fd = new FormData();
-        fd.append("files", f);
+        fd.append("files", payload, f.name);
         fd.append("month", String(month));
         fd.append("year", String(year));
         if (meta) fd.append("meta", meta);
@@ -305,8 +326,8 @@ export default function UploadPage() {
             <p className="text-[#4A90D9] text-xs truncate">{progress}</p>
           )}
           <p className="text-[#4A5568] text-xs">
-            Cada arquivo é enviado separadamente (limite ~4 MB por arquivo).
-            Reenviar o mesmo tipo substitui os dados daquele mês.
+            Cada arquivo é compactado e enviado separadamente. Reenviar o mesmo
+            tipo substitui os dados daquele mês.
           </p>
         </div>
       </div>
