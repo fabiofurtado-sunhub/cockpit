@@ -58,6 +58,7 @@ export default function UploadPage() {
   const [meta, setMeta] = useState("");
   const [dragging, setDragging] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [progress, setProgress] = useState("");
   const [response, setResponse] = useState<UploadResponse | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -85,29 +86,98 @@ export default function UploadPage() {
   const removeFile = (name: string) =>
     setFiles((prev) => prev.filter((f) => f.name !== name));
 
+  // Vercel serverless functions reject request bodies over ~4.5 MB before the
+  // handler runs (returns a plain-text 413). So we upload ONE file per request
+  // — each file is small — and aggregate the results.
+  const MAX_BYTES = 4 * 1024 * 1024;
+
+  const errRow = (name: string, reason: string): FileResult => ({
+    fileName: name,
+    type: "unknown",
+    rows: 0,
+    deals: 0,
+    activities: 0,
+    financial: 0,
+    skipped: true,
+    reason,
+  });
+
   const submit = async () => {
     if (!files.length) return;
     setLoading(true);
     setResponse(null);
-    try {
-      const fd = new FormData();
-      files.forEach((f) => fd.append("files", f));
-      fd.append("month", String(month));
-      fd.append("year", String(year));
-      if (meta) fd.append("meta", meta);
 
-      const res = await fetch("/api/upload", { method: "POST", body: fd });
-      const json: UploadResponse = await res.json();
-      setResponse(json);
-      if (json.ok) setFiles([]);
-    } catch (err) {
-      setResponse({
-        ok: false,
-        error: err instanceof Error ? err.message : "Falha de rede ao enviar.",
-      });
-    } finally {
-      setLoading(false);
+    const aggFiles: FileResult[] = [];
+    const totals = { deals: 0, activities: 0, financial: 0 };
+    let periodLabel = "";
+    let anyOk = false;
+    let globalError = "";
+
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      setProgress(`Enviando ${i + 1} de ${files.length}: ${f.name}`);
+
+      if (f.size > MAX_BYTES) {
+        aggFiles.push(
+          errRow(f.name, `Arquivo muito grande (${(f.size / 1024 / 1024).toFixed(1)} MB). Limite ~4 MB por arquivo no upload direto.`),
+        );
+        continue;
+      }
+
+      try {
+        const fd = new FormData();
+        fd.append("files", f);
+        fd.append("month", String(month));
+        fd.append("year", String(year));
+        if (meta) fd.append("meta", meta);
+
+        const res = await fetch("/api/upload", { method: "POST", body: fd });
+        const text = await res.text();
+        let json: UploadResponse | null = null;
+        try {
+          json = JSON.parse(text) as UploadResponse;
+        } catch {
+          json = null;
+        }
+
+        if (!json) {
+          aggFiles.push(
+            errRow(
+              f.name,
+              res.status === 413
+                ? "Arquivo grande demais para o upload direto (limite ~4,5 MB no Vercel)."
+                : `Resposta inesperada do servidor (HTTP ${res.status}).`,
+            ),
+          );
+          continue;
+        }
+        if (!json.ok) {
+          globalError = json.error || globalError;
+          aggFiles.push(errRow(f.name, json.error || "Erro ao importar."));
+          continue;
+        }
+
+        anyOk = true;
+        periodLabel = json.result?.period.label || periodLabel;
+        if (json.result) {
+          aggFiles.push(...json.result.files);
+          totals.deals += json.result.totals.deals;
+          totals.activities += json.result.totals.activities;
+          totals.financial += json.result.totals.financial;
+        }
+      } catch (err) {
+        aggFiles.push(errRow(f.name, err instanceof Error ? err.message : "Falha de rede ao enviar."));
+      }
     }
+
+    setProgress("");
+    setResponse({
+      ok: anyOk,
+      error: anyOk ? undefined : globalError || "Nenhum arquivo pôde ser importado.",
+      result: { period: { label: periodLabel }, files: aggFiles, totals },
+    });
+    if (anyOk) setFiles([]);
+    setLoading(false);
   };
 
   const years = Array.from({ length: 6 }, (_, i) => now.getFullYear() - 3 + i);
@@ -231,8 +301,12 @@ export default function UploadPage() {
             {loading ? <Loader2 size={18} className="animate-spin" /> : <Upload size={18} />}
             {loading ? "Processando..." : "Importar e salvar"}
           </button>
+          {loading && progress && (
+            <p className="text-[#4A90D9] text-xs truncate">{progress}</p>
+          )}
           <p className="text-[#4A5568] text-xs">
-            Reenviar o mesmo tipo de arquivo substitui os dados daquele mês.
+            Cada arquivo é enviado separadamente (limite ~4 MB por arquivo).
+            Reenviar o mesmo tipo substitui os dados daquele mês.
           </p>
         </div>
       </div>
@@ -240,8 +314,8 @@ export default function UploadPage() {
       {/* Result */}
       {response && (
         <ChartCard title="Resultado da importação">
-          {response.ok && response.result ? (
-            <div className="space-y-4">
+          <div className="space-y-4">
+            {response.ok && response.result ? (
               <div className="flex items-center gap-2 text-[#68D391]">
                 <CheckCircle2 size={20} />
                 <span className="font-medium">
@@ -250,30 +324,41 @@ export default function UploadPage() {
                   {response.result.totals.financial} lançamentos financeiros salvos.
                 </span>
               </div>
+            ) : (
+              <div className="flex items-center gap-2 text-[#E53E3E]">
+                <AlertTriangle size={20} />
+                <span>{response.error ?? "Erro ao importar."}</span>
+              </div>
+            )}
+
+            {response.result?.files?.length ? (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="text-[#9CA3AF] text-left border-b border-[#2D3147]">
                       <th className="py-2 pr-4">Arquivo</th>
-                      <th className="py-2 pr-4">Tipo</th>
+                      <th className="py-2 pr-4">Tipo / Situação</th>
                       <th className="py-2 pr-4 text-right">Linhas</th>
                       <th className="py-2 pr-4 text-right">Importadas</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {response.result.files.map((f) => (
-                      <tr key={f.fileName} className="border-b border-[#2D3147]/50">
+                    {response.result.files.map((f, idx) => (
+                      <tr key={`${f.fileName}-${idx}`} className="border-b border-[#2D3147]/50 align-top">
                         <td className="py-2 pr-4 text-white">{f.fileName}</td>
                         <td className="py-2 pr-4">
                           <span className={f.skipped ? "text-[#F6AD55]" : "text-[#4A90D9]"}>
                             {TYPE_LABELS[f.type] ?? f.type}
                           </span>
+                          {f.skipped && f.reason && (
+                            <span className="block text-[#F6AD55]/80 text-xs mt-0.5">{f.reason}</span>
+                          )}
                         </td>
                         <td className="py-2 pr-4 text-right text-[#9CA3AF]">{f.rows}</td>
                         <td className="py-2 pr-4 text-right text-white">
                           {f.skipped ? (
                             <span className="text-[#F6AD55] inline-flex items-center gap-1">
-                              <AlertTriangle size={13} /> ignorado
+                              <AlertTriangle size={13} /> —
                             </span>
                           ) : (
                             f.deals + f.activities + f.financial
@@ -284,19 +369,17 @@ export default function UploadPage() {
                   </tbody>
                 </table>
               </div>
+            ) : null}
+
+            {response.ok && (
               <a
                 href="/visao-geral"
                 className="inline-block bg-[#4A90D9] hover:bg-[#3A7BC0] text-white text-sm font-medium rounded-lg px-4 py-2 transition-colors"
               >
                 Ver dashboard →
               </a>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2 text-[#E53E3E]">
-              <AlertTriangle size={20} />
-              <span>{response.error ?? "Erro ao importar."}</span>
-            </div>
-          )}
+            )}
+          </div>
         </ChartCard>
       )}
     </div>

@@ -131,7 +131,7 @@ export async function ingestFiles(
 
   // 3. Determine which domains to clear (idempotent re-upload)
   const dealStatusesToClear = new Set<string>();
-  let clearActivities = false;
+  const activityTypesToClear = new Set<string>();
   let clearFinancial = false;
   const fileTypesPresent = new Set<FileType>();
 
@@ -139,7 +139,7 @@ export async function ingestFiles(
     fileTypesPresent.add(p.type);
     const status = DEAL_STATUS_BY_TYPE[p.type];
     if (status) dealStatusesToClear.add(status);
-    if (p.type === "call_reports" || p.type === "interacoes") clearActivities = true;
+    if (p.type === "call_reports" || p.type === "interacoes") activityTypesToClear.add(p.type);
     if (p.type === "financeiro") clearFinancial = true;
   }
 
@@ -153,8 +153,18 @@ export async function ingestFiles(
         ),
       );
   }
-  if (clearActivities) {
-    await database.delete(activities).where(eq(activities.periodId, periodId));
+  if (activityTypesToClear.size) {
+    // Clear only the activity types present in this batch (identified by
+    // sourceFile = file type), so uploading call_reports and interacoes in
+    // separate requests doesn't wipe each other.
+    await database
+      .delete(activities)
+      .where(
+        and(
+          eq(activities.periodId, periodId),
+          inArray(activities.sourceFile, Array.from(activityTypesToClear)),
+        ),
+      );
   }
   if (clearFinancial) {
     await database.delete(financialEntries).where(eq(financialEntries.periodId, periodId));
@@ -204,7 +214,12 @@ export async function ingestFiles(
     if (mapped.deals.length)
       await chunkedInsert(database, deals, mapped.deals.map((d) => ({ ...d, periodId })));
     if (mapped.activities.length)
-      await chunkedInsert(database, activities, mapped.activities.map((a) => ({ ...a, periodId })));
+      await chunkedInsert(
+        database,
+        activities,
+        // stamp sourceFile with the file type so re-uploads clear per-type
+        mapped.activities.map((a) => ({ ...a, periodId, sourceFile: p.type })),
+      );
     if (mapped.financial.length)
       await chunkedInsert(database, financialEntries, mapped.financial.map((x) => ({ ...x, periodId })));
 
